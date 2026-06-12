@@ -1,0 +1,55 @@
+{
+  "name": "solana-resilience-sdk",
+  "version": "1.0.0",
+  "description": "Production-grade RPC and transaction reliability layer for Solana dApps: endpoint pooling, circuit breakers, health checks, priority fees, Jito bundle routing, and OpenTelemetry observability.",
+  "license": "MIT",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "bin": {
+    "solana-resilience-diagnostics": "./dist/cli/diagnostics.js"
+  },
+  "files": [
+    "dist"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "vitest run --coverage",
+    "lint": "eslint .",
+    "check": "npm run build && bash scripts/check-forbidden.sh && npm test && npm run lint",
+    "prepublishOnly": "npm run check",
+    "example:basic": "tsx examples/basic-send.ts",
+    "example:jito": "tsx examples/jito-bundle.ts"
+  },
+  "dependencies": {
+    "@opentelemetry/api": "^1.9.1",
+    "@opentelemetry/core": "^2.8.0",
+    "@opentelemetry/exporter-metrics-otlp-grpc": "^0.219.0",
+    "@opentelemetry/sdk-metrics": "^2.8.0",
+    "@solana-program/compute-budget": "^0.15.0",
+    "@solana-program/system": "^0.12.2",
+    "@solana/kit": "^6.9.0",
+    "commander": "^15.0.0",
+    "pino": "^10.3.1",
+    "undici": "^8.4.1"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.0.0",
+    "@types/node": "^24.0.0",
+    "@vitest/coverage-v8": "^4.1.8",
+    "eslint": "^9.0.0",
+    "tsx": "^4.19.0",
+    "typescript": "~5.9.0",
+    "typescript-eslint": "^8.0.0",
+    "vitest": "^4.1.8"
+  }
+}

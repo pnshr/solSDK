@@ -1,0 +1,4 @@
+# Keep LF everywhere: the bash gate script and CI run on POSIX runners,
+# and mixed line endings churn diffs across contributor platforms.
+* text=auto eol=lf
+*.sh text eol=lf
