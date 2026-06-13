@@ -164,6 +164,26 @@ describe('JitoRouter Block Engine contract', () => {
     await expect(router.sendBundle([new Uint8Array([1])])).rejects.toThrowError(/HTTP 500/);
   });
 
+  it('defaults to the built-in global fetch (never the undici package)', async () => {
+    // Regression guard: JitoRouter once defaulted to an imported `undici`
+    // fetch, and merely importing undici corrupts Node's built-in global
+    // fetch (UND_ERR_INVALID_ARG), breaking every Kit RPC call. The default
+    // must stay globalThis.fetch.
+    const original = globalThis.fetch;
+    const spy = vi.fn((_url: string, _init: unknown) =>
+      Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ jsonrpc: '2.0', result: 'bundle-x', id: 1 }) }),
+    );
+    globalThis.fetch = spy as unknown as typeof globalThis.fetch;
+    try {
+      const router = new JitoRouter({ blockEngineUrl: BLOCK_ENGINE_URL }); // no fetchFn injected
+      await expect(router.sendBundle([new Uint8Array([1, 2, 3])])).resolves.toBe('bundle-x');
+      expect(spy).toHaveBeenCalledOnce();
+      expect(spy.mock.calls[0][0]).toBe(`${BLOCK_ENGINE_URL}/api/v1/bundles`);
+    } finally {
+      globalThis.fetch = original;
+    }
+  });
+
   it('refetches tip accounts after the cache TTL expires', async () => {
     vi.useFakeTimers();
     try {

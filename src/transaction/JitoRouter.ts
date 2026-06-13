@@ -9,9 +9,18 @@
  * signing time).
  */
 import { address, getBase58Decoder, type Address } from '@solana/kit';
-import { fetch as undiciFetch } from 'undici';
 import { JitoBundleError } from '../errors.js';
 import { noopLogger, type Logger } from '../logger.js';
+
+// HTTP transport decision (recorded per the spec's "decisions as comments"):
+// the default fetch is Node's built-in global fetch, NOT the `undici` package.
+// Eagerly importing `undici` (even without calling it) corrupts the built-in
+// global fetch on Node 24 — Kit's `createSolanaRpc` then fails every request
+// with `invalid content-length header` (UND_ERR_INVALID_ARG), because two
+// undici instances fight over the global dispatcher. The spec explicitly
+// blesses built-in fetch ("Node 20+ built-in fetch is acceptable for Jito
+// calls"). Callers needing connection pooling can still inject their own
+// transport via the `fetchFn` option.
 
 /** Minimal fetch surface so tests (and hosts) can inject their own client. */
 export type FetchLike = (
@@ -82,7 +91,7 @@ export class JitoRouter {
     this.endpoint = `${options.blockEngineUrl.replace(/\/+$/, '')}/api/v1/bundles`;
     this.tipAccountsTtlMs = options.tipAccountsTtlMs ?? 600_000;
     this.requestTimeoutMs = options.requestTimeoutMs ?? 5_000;
-    this.fetchFn = options.fetchFn ?? (undiciFetch as unknown as FetchLike);
+    this.fetchFn = options.fetchFn ?? (globalThis.fetch as unknown as FetchLike);
     this.random = options.random ?? Math.random;
     this.logger = options.logger ?? noopLogger;
   }
