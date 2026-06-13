@@ -33,6 +33,8 @@ const { signature } = await sender.send({
 ### Reliability features beyond submit
 
 - **Confirmation + rebroadcast (opt-in).** Pass `confirmation: { enabled: true, commitment: 'confirmed' }` to `createTransactionSender`. `send` then resolves only once the transaction reaches the target commitment — polling signature status, rebroadcasting the same signed bytes on cadence, and rejecting deterministically with `BlockhashExpiredError` (block height passed `lastValidBlockHeight`) or `ConfirmationTimeoutError`. The result gains `confirmed`, `confirmationStatus` and `slot`.
+- **Automatic rebuild on expiry (opt-in).** Add `maxBlockhashRebuilds: 2` and an expired blockhash no longer dead-ends: the sender fetches a fresh blockhash + fee estimate, re-signs (a new blockhash means a new signature — never a resend of dead bytes), resubmits, and keeps confirming. `result.rebuilds` reports how many times it did so.
+- **Real Wallet Standard wallets.** `createWalletAdapterSigner(wallet, account)` accepts the official `@wallet-standard/base` `Wallet`/`WalletAccount` types — so any compliant wallet (Phantom, Solflare, Backpack, …) works. Discover them with `@wallet-standard/app`'s `getWallets()`; see [examples/wallet-send.ts](examples/wallet-send.ts).
 - **Retry-After aware.** When an endpoint replies `429` with a `Retry-After` header, the LoadBalancer de-prioritises it for exactly that long while routing to healthy peers (`parseRetryAfter` + `loadBalancer.setCooldown`).
 - **Concrete external fee source.** `HeliusFeeSource` implements `FeeSource` (Helius `getPriorityFeeEstimate`, injectable fetch, timeout); wire it as `FeeEstimator`'s `secondarySource` so priority fees survive an RPC outage.
 
@@ -119,5 +121,9 @@ Example `resilience.config.json`:
   "tipLamports": 10000
 }
 ```
+
+## Verification
+
+The unit/simulation/integration suite (104+ tests) mocks `fetch`/RPC so failure modes are deterministic and CI-safe. The read-only paths are additionally verified against **live mainnet + the Jito Block Engine**: `RpcPool` health, `FeeEstimator` (`rpc-p75`), `JitoRouter.getTipAccount`, signature-status resolution, and the OpenTelemetry metrics pipeline. Submit/confirm paths are exercised in simulation rather than on-chain (submitting costs SOL); run [examples/basic-send.ts](examples/basic-send.ts) against devnet with a funded key to drive them end-to-end.
 
 See [docs/architecture.md](docs/architecture.md) for the system design and [docs/jito-routing.md](docs/jito-routing.md) for bundle routing details.

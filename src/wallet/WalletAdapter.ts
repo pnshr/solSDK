@@ -6,12 +6,16 @@
  * an array of feature-name strings. The adapter therefore takes both the
  * wallet (for the implementation) and the account (for the address).
  *
- * Wallet/account parameter types are structural rather than imported from a
- * wallet-standard package: the only relevant surfaces are `wallet.features`
- * and `account.address`/`account.chains`, and structural typing keeps the
- * dependency footprint at zero while accepting any conforming wallet object.
+ * The public parameter types are structural supersets of the official Wallet
+ * Standard interfaces, so the adapter accepts ANY conforming wallet — Phantom,
+ * Solflare, Backpack, etc. — without coupling to a specific wallet package.
+ * The `_walletStandardCompatProof` below is a compile-time assertion (checked
+ * by `npm run build`) that the official `@wallet-standard/base` `Wallet` and
+ * `WalletAccount` types are assignable to this adapter's inputs; if the
+ * official interface ever drifts out of compatibility, the build fails.
  */
 import type { Address, TransactionSigner } from '@solana/kit';
+import type { Wallet as WalletStandardWallet, WalletAccount as WalletStandardAccount } from '@wallet-standard/base';
 import { UnsupportedWalletFeatureError } from '../errors.js';
 
 export const SIGN_TRANSACTION_FEATURE = 'solana:signTransaction';
@@ -30,14 +34,24 @@ export interface WalletAccountLike {
   chains?: readonly string[];
   /** Feature NAMES only — implementations live on the wallet. */
   features?: readonly string[];
-  [extra: string]: unknown;
 }
 
 export interface WalletLike {
   /** Feature implementations keyed by feature name. */
   features: Record<string, unknown>;
-  [extra: string]: unknown;
 }
+
+/**
+ * Compile-time proof that a spec-compliant Wallet Standard wallet/account is
+ * accepted by {@link createWalletAdapterSigner}. Never called; exists only so
+ * `tsc` rejects any future drift in the input types. (Underscore-prefixed and
+ * thus ignored by the unused-vars lint rule.)
+ */
+const _walletStandardCompatProof = (
+  wallet: WalletStandardWallet,
+  account: WalletStandardAccount,
+): [WalletLike, WalletAccountLike] => [wallet, account];
+void _walletStandardCompatProof;
 
 /** Reads a shortvec (compact-u16) length prefix. Returns [value, bytesRead]. */
 function readShortVec(bytes: Uint8Array): [number, number] {

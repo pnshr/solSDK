@@ -70,7 +70,7 @@ export interface JitoRouterOptions {
   tipAccountsTtlMs?: number;
   /** Per-request timeout. Default 5000. */
   requestTimeoutMs?: number;
-  /** Test seam; defaults to undici fetch. */
+  /** Custom HTTP transport (e.g. an undici dispatcher). Defaults to the built-in global fetch. */
   fetchFn?: FetchLike;
   /** Test seam for deterministic random tip-account picks. */
   random?: () => number;
@@ -184,7 +184,18 @@ export class JitoRouter {
         status: response.status,
       });
     }
-    const payload = (await response.json()) as JsonRpcResponse;
+    let payload: JsonRpcResponse;
+    try {
+      payload = (await response.json()) as JsonRpcResponse;
+    } catch (error) {
+      // A 200 with a non-JSON body (gateway HTML, truncated stream) must not
+      // leak a raw parser error; surface it as a JitoBundleError like any
+      // other transport failure.
+      throw new JitoBundleError(`block engine returned a non-JSON response: ${(error as Error).message}`, {
+        method,
+        status: response.status,
+      });
+    }
     if (payload.error) {
       throw new JitoBundleError(payload.error.message, {
         method,

@@ -23,7 +23,7 @@ import {
 import { getSetComputeUnitLimitInstruction, getSetComputeUnitPriceInstruction } from '@solana-program/compute-budget';
 import { getTransferSolInstruction } from '@solana-program/system';
 import { Buffer } from 'node:buffer';
-import { AllRetriesExhaustedError, JitoBundleError } from '../errors.js';
+import { AllRetriesExhaustedError, BlockhashExpiredError, JitoBundleError } from '../errors.js';
 import { noopLogger, type Logger } from '../logger.js';
 import { Metrics, getDefaultMetrics } from '../observability/Metrics.js';
 import type { RpcPool } from '../rpc/RpcPool.js';
@@ -43,6 +43,8 @@ export interface SendResult {
   confirmed?: boolean;
   confirmationStatus?: Commitment;
   slot?: bigint;
+  /** Present only when `confirmation.enabled`: how many times the tx was rebuilt with a fresh blockhash. */
+  rebuilds?: number;
 }
 
 export interface SendRequest {
@@ -78,6 +80,13 @@ export interface TransactionSenderOptions {
    * time (the spec's default contract).
    */
   confirmation?: ConfirmationOptions;
+  /**
+   * When confirmation is enabled and the blockhash expires before the target
+   * commitment is reached, rebuild the transaction with a fresh blockhash and
+   * a fresh fee estimate, re-sign, resubmit, and keep confirming — up to this
+   * many times. Default 0 (expiry surfaces as `BlockhashExpiredError`).
+   */
+  maxBlockhashRebuilds?: number;
   /** Observability/test hook invoked with the built (unsigned) message. */
   onMessageBuilt?: (message: { instructions: readonly PayloadInstruction[] }) => void;
 }
@@ -115,7 +124,62 @@ export function createTransactionSender(options: TransactionSenderOptions): Tran
 
   async function send(request: SendRequest): Promise<SendResult> {
     const { signer, instructions } = request;
+    const maxRebuilds = confirmation?.enabled ? options.maxBlockhashRebuilds ?? 0 : 0;
 
+    let rebuilds = 0;
+    for (;;) {
+      const { baseResult, wireBase64, lastValidBlockHeight } = await buildSignSubmit(signer, instructions);
+
+      if (!confirmation?.enabled) {
+        return baseResult;
+      }
+
+      try {
+        // Confirmation requested: block until the transaction reaches the
+        // target commitment, rebroadcasting on cadence, or throw on blockhash
+        // expiry / timeout.
+        const confirmationResult = await confirmTransaction({
+          pool,
+          signature: baseResult.signature,
+          wireBase64,
+          lastValidBlockHeight,
+          options: confirmation,
+          logger,
+          metrics,
+        });
+        return {
+          ...baseResult,
+          confirmed: confirmationResult.confirmed,
+          confirmationStatus: confirmationResult.confirmationStatus,
+          slot: confirmationResult.slot,
+          rebuilds,
+        };
+      } catch (error) {
+        // On expiry, rebuild with a fresh blockhash + fee and resubmit, rather
+        // than surfacing a dead transaction. A new blockhash means a new
+        // signature, so this is a brand-new submission — never a resend of the
+        // expired bytes.
+        if (error instanceof BlockhashExpiredError && rebuilds < maxRebuilds) {
+          rebuilds += 1;
+          metrics.txRetriesTotal.add(1, { reason: 'blockhash-expired-rebuild' });
+          logger.warn({ rebuilds, err: error.message }, 'blockhash expired; rebuilding with a fresh blockhash');
+          continue;
+        }
+        throw error;
+      }
+    }
+  }
+
+  /**
+   * Builds the message (fee instructions first, optional Jito tip last), signs
+   * it, and submits via Jito (with RPC fallback) or RPC. Returns the submit
+   * result plus the wire bytes and blockhash lifetime needed for confirmation.
+   * Re-invoked on each rebuild with a fresh blockhash + fee estimate.
+   */
+  async function buildSignSubmit(
+    signer: TransactionSigner,
+    instructions: readonly PayloadInstruction[],
+  ): Promise<{ baseResult: SendResult; wireBase64: ReturnType<typeof getBase64EncodedWireTransaction>; lastValidBlockHeight: bigint }> {
     const fee = await feeEstimator.estimate();
     const blockhashRpc = await pool.getConnection();
     const { value: lifetime } = await blockhashRpc.getLatestBlockhash().send();
@@ -182,27 +246,7 @@ export function createTransactionSender(options: TransactionSenderOptions): Tran
       baseResult = await submitViaRpc(signature, wireBase64);
     }
 
-    if (!confirmation?.enabled) {
-      return baseResult;
-    }
-
-    // Confirmation requested: block until the transaction reaches the target
-    // commitment, rebroadcasting on cadence, or fail on blockhash expiry/timeout.
-    const confirmationResult = await confirmTransaction({
-      pool,
-      signature: baseResult.signature,
-      wireBase64,
-      lastValidBlockHeight: lifetime.lastValidBlockHeight,
-      options: confirmation,
-      logger,
-      metrics,
-    });
-    return {
-      ...baseResult,
-      confirmed: confirmationResult.confirmed,
-      confirmationStatus: confirmationResult.confirmationStatus,
-      slot: confirmationResult.slot,
-    };
+    return { baseResult, wireBase64, lastValidBlockHeight: lifetime.lastValidBlockHeight };
   }
 
   // RPC path with exponential backoff: delay = retryBaseMs * 2^retryIndex,

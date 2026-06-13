@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { address, type TransactionSigner } from '@solana/kit';
 import { getSetComputeUnitLimitInstruction, getSetComputeUnitPriceInstruction } from '@solana-program/compute-budget';
 import { getTransferSolInstruction } from '@solana-program/system';
-import { AllRetriesExhaustedError, JitoBundleError } from '../../../src/errors.js';
+import { AllRetriesExhaustedError, BlockhashExpiredError, JitoBundleError } from '../../../src/errors.js';
 import type { RpcPool } from '../../../src/rpc/RpcPool.js';
 import type { FeeEstimator } from '../../../src/transaction/FeeEstimator.js';
 import type { JitoRouter } from '../../../src/transaction/JitoRouter.js';
@@ -233,5 +233,48 @@ describe('TransactionSender confirmation', () => {
     expect(result.confirmed).toBeUndefined();
     expect(result.confirmationStatus).toBeUndefined();
     expect(result.slot).toBeUndefined();
+  });
+
+  it('auto-rebuilds with a fresh blockhash on expiry, then confirms', async () => {
+    // blockHeight 2000 > lastValidBlockHeight 1000 (from blockhashLifetime) →
+    // the first confirmation attempt expires immediately. After one rebuild,
+    // the status reaches 'confirmed'.
+    let confirmAttempts = 0;
+    const sender = build({
+      handlers: {
+        sendTransaction: () => Promise.resolve('sig'),
+        getBlockHeight: () => Promise.resolve(2_000n),
+        getSignatureStatuses: () => {
+          // Each build→confirm enters here; only succeed on the 2nd attempt.
+          confirmAttempts += 1;
+          const value =
+            confirmAttempts >= 2 ? [{ slot: 1n, confirmationStatus: 'confirmed', err: null }] : [null];
+          return Promise.resolve({ value });
+        },
+      },
+      confirmation: { enabled: true, commitment: 'confirmed', pollIntervalMs: 1_000, rebroadcastIntervalMs: 0 },
+      maxBlockhashRebuilds: 2,
+    });
+
+    const promise = sender.send({ signer: fakeSigner, instructions: [payload()] });
+    await vi.advanceTimersByTimeAsync(2_000);
+    const result = await promise;
+    expect(result.confirmed).toBe(true);
+    expect(result.rebuilds).toBe(1);
+  });
+
+  it('surfaces BlockhashExpiredError when rebuilds are exhausted (default 0)', async () => {
+    const sender = build({
+      handlers: {
+        sendTransaction: () => Promise.resolve('sig'),
+        getBlockHeight: () => Promise.resolve(2_000n), // always expired
+        getSignatureStatuses: () => Promise.resolve({ value: [null] }),
+      },
+      confirmation: { enabled: true, rebroadcastIntervalMs: 0 },
+    });
+    const promise = sender.send({ signer: fakeSigner, instructions: [payload()] });
+    const assertion = expect(promise).rejects.toBeInstanceOf(BlockhashExpiredError);
+    await vi.advanceTimersByTimeAsync(0);
+    await assertion;
   });
 });
