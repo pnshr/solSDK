@@ -101,7 +101,18 @@ export class JitoRouter {
     const decoder = getBase58Decoder();
     const encoded = signedTxs.map((bytes) => decoder.decode(bytes));
     const result = await this.rpcCall('sendBundle', [encoded]);
-    return result as string;
+    // A 200 with no JSON-RPC `error` but a missing/blank `result` is a
+    // malformed success: there is no bundle id to track. Treat it as a
+    // failure (the sender then falls back to RPC) rather than returning an
+    // undefined/empty id that would silently break getBundleStatuses.
+    if (typeof result !== 'string' || result.length === 0) {
+      throw new JitoBundleError('block engine returned a malformed sendBundle result (no bundle id)', {
+        method: 'sendBundle',
+        result,
+        malformed: true,
+      });
+    }
+    return result;
   }
 
   async getBundleStatuses(bundleIds: string[]): Promise<BundleStatus[]> {

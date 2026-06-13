@@ -135,6 +135,39 @@ describe('createWalletAdapterSigner', () => {
     await expect(signer.signTransactions([])).resolves.toEqual([]);
   });
 
+  it('signs with a Phantom-shaped wallet (official solana:signTransaction contract)', async () => {
+    // Faithful to how Phantom/Solflare/Backpack implement the feature: the
+    // wallet returns the FULLY serialized signed transaction (shortvec sig
+    // count + signatures + message), not just the raw signature. The adapter
+    // must extract this signer's 64-byte signature from it.
+    const phantomSignature = new Uint8Array(64).fill(42);
+    const message = new Uint8Array([1, 2, 3, 4, 5]);
+    const fullSignedTx = new Uint8Array(1 + 64 + message.length);
+    fullSignedTx[0] = 1; // shortvec: one signature
+    fullSignedTx.set(phantomSignature, 1);
+    fullSignedTx.set(message, 1 + 64);
+
+    const phantom = {
+      version: '1.0.0',
+      name: 'Phantom',
+      icon: 'data:image/svg+xml;base64,',
+      chains: ['solana:mainnet'],
+      accounts: [mockAccount],
+      features: {
+        'solana:signTransaction': {
+          version: '1.0.0',
+          supportedTransactionVersions: ['legacy', 0],
+          signTransaction: async (...inputs: Array<{ transaction: Uint8Array }>) =>
+            inputs.map(() => ({ signedTransaction: fullSignedTx })),
+        },
+      },
+    };
+
+    const signer = createWalletAdapterSigner(phantom, mockAccount) as unknown as PartialSignerShape;
+    const [dictionary] = await signer.signTransactions([builtTransaction()]);
+    expect(dictionary[mockAccount.address]).toEqual(phantomSignature);
+  });
+
   it('throws UnsupportedWalletFeatureError when the wallet lacks solana:signTransaction', () => {
     const featurelessWallet = { ...mockWallet, features: {} };
     expect(() => createWalletAdapterSigner(featurelessWallet, mockAccount)).toThrowError(

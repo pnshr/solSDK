@@ -28,11 +28,22 @@ describe('simulation: malformed RPC fee response', () => {
 });
 
 describe('simulation: malformed Jito response', () => {
-  it('does not throw on a 200 response missing both result and error (returns undefined id)', async () => {
+  it('rejects a 200 response missing both result and error (no bundle id)', async () => {
     const fetchFn: FetchLike = () => jsonResponse({ jsonrpc: '2.0', id: 1 });
     const router = new JitoRouter({ blockEngineUrl: BLOCK_ENGINE_URL, fetchFn });
-    // No JSON-RPC error field → no throw; result is simply absent.
-    await expect(router.sendBundle([new Uint8Array([1])])).resolves.toBeUndefined();
+    // No JSON-RPC error field but no bundle id either → malformed success.
+    const assertion = expect(router.sendBundle([new Uint8Array([1])])).rejects.toSatisfy((error: unknown) => {
+      expect(error).toBeInstanceOf(JitoBundleError);
+      expect((error as JitoBundleError).details.malformed).toBe(true);
+      return true;
+    });
+    await assertion;
+  });
+
+  it('rejects an empty-string bundle id as malformed', async () => {
+    const fetchFn: FetchLike = () => jsonResponse({ jsonrpc: '2.0', id: 1, result: '' });
+    const router = new JitoRouter({ blockEngineUrl: BLOCK_ENGINE_URL, fetchFn });
+    await expect(router.sendBundle([new Uint8Array([1])])).rejects.toBeInstanceOf(JitoBundleError);
   });
 
   it('throws JitoBundleError on a non-JSON body (json() rejects)', async () => {

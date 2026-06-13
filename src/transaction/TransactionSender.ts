@@ -23,7 +23,12 @@ import {
 import { getSetComputeUnitLimitInstruction, getSetComputeUnitPriceInstruction } from '@solana-program/compute-budget';
 import { getTransferSolInstruction } from '@solana-program/system';
 import { Buffer } from 'node:buffer';
-import { AllRetriesExhaustedError, BlockhashExpiredError, JitoBundleError } from '../errors.js';
+import {
+  AllRetriesExhaustedError,
+  BlockhashExpiredError,
+  ConfirmationTimeoutError,
+  JitoBundleError,
+} from '../errors.js';
 import { noopLogger, type Logger } from '../logger.js';
 import { Metrics, getDefaultMetrics } from '../observability/Metrics.js';
 import type { RpcPool } from '../rpc/RpcPool.js';
@@ -99,7 +104,11 @@ function isJitoFallbackError(error: unknown): boolean {
   if (!(error instanceof JitoBundleError)) return false;
   const status = error.details.status;
   const timedOut = error.details.timeout === true;
-  return timedOut || (typeof status === 'number' && status >= 500);
+  const malformed = error.details.malformed === true;
+  // 5xx, timeout, or a malformed success → the signed tx is still valid, so
+  // degrade to RPC. JSON-RPC errors (invalid bundle, etc.) are real rejections
+  // and rethrow.
+  return timedOut || malformed || (typeof status === 'number' && status >= 500);
 }
 
 export function createTransactionSender(options: TransactionSenderOptions): TransactionSender {
@@ -147,6 +156,12 @@ export function createTransactionSender(options: TransactionSenderOptions): Tran
           logger,
           metrics,
         });
+        // Record the transaction-status lifecycle on the existing
+        // tx_submitted_total instrument (no new instrument — the SDK keeps
+        // exactly six). `confirmed` means the target commitment was reached;
+        // `failed` means it landed with an on-chain error.
+        const route = baseResult.jitoUsed ? 'jito' : 'rpc';
+        metrics.txSubmittedTotal.add(1, { route, outcome: confirmationResult.confirmed ? 'confirmed' : 'failed' });
         return {
           ...baseResult,
           confirmed: confirmationResult.confirmed,
@@ -164,6 +179,13 @@ export function createTransactionSender(options: TransactionSenderOptions): Tran
           metrics.txRetriesTotal.add(1, { reason: 'blockhash-expired-rebuild' });
           logger.warn({ rebuilds, err: error.message }, 'blockhash expired; rebuilding with a fresh blockhash');
           continue;
+        }
+        // Terminal confirmation failure — record the lifecycle outcome.
+        const route = baseResult.jitoUsed ? 'jito' : 'rpc';
+        if (error instanceof BlockhashExpiredError) {
+          metrics.txSubmittedTotal.add(1, { route, outcome: 'expired' });
+        } else if (error instanceof ConfirmationTimeoutError) {
+          metrics.txSubmittedTotal.add(1, { route, outcome: 'confirm-timeout' });
         }
         throw error;
       }

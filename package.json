@@ -27,6 +27,7 @@
     "typecheck:examples": "tsc -p tsconfig.examples.json",
     "test": "vitest run --coverage",
     "test:coverage": "vitest run --coverage",
+    "test:live-readonly": "node scripts/live-readonly.mjs",
     "lint": "eslint .",
     "check": "npm run build && npm run typecheck:examples && bash scripts/check-forbidden.sh && npm test && npm run lint",
     "prepublishOnly": "npm run check",

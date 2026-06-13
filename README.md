@@ -63,6 +63,8 @@ Notes: in JSON config files, `tipLamports` and `defaultMicroLamports` may be wri
 
 All six SDK instruments (`rpc_request_total`, `rpc_latency_ms`, `circuit_state_changes_total`, `tx_submitted_total`, `tx_retries_total`, `priority_fee_microlamports`) record through the provider-agnostic `@opentelemetry/api`. `initObservability` wires the SDK's `MeterProvider`; alternatively, register your own global meter provider and skip it entirely.
 
+Endpoint health and transaction status are observable through these six without extra instruments: `circuit_state_changes_total{endpoint,to_state}` + `rpc_request_total{endpoint,outcome}` + `rpc_latency_ms{endpoint}` track per-endpoint health, and `tx_submitted_total{route,outcome}` carries both submission outcomes (`success`/`error`/`fallback`/`exhausted`) and the post-submit confirmation lifecycle (`confirmed`/`failed`/`expired`/`confirm-timeout`).
+
 OTLP (gRPC collector):
 
 ```ts
@@ -124,6 +126,13 @@ Example `resilience.config.json`:
 
 ## Verification
 
-The unit/simulation/integration suite (104+ tests) mocks `fetch`/RPC so failure modes are deterministic and CI-safe. The read-only paths are additionally verified against **live mainnet + the Jito Block Engine**: `RpcPool` health, `FeeEstimator` (`rpc-p75`), `JitoRouter.getTipAccount`, signature-status resolution, and the OpenTelemetry metrics pipeline. Submit/confirm paths are exercised in simulation rather than on-chain (submitting costs SOL); run [examples/basic-send.ts](examples/basic-send.ts) against devnet with a funded key to drive them end-to-end.
+The unit/simulation/integration suite (115+ tests) mocks `fetch`/RPC so failure modes are deterministic and CI-safe. The read-only paths can be verified against **live mainnet + the Jito Block Engine** with a bundled script:
+
+```sh
+SOLANA_RPC_URL="https://your-rpc?api-key=..." npm run test:live-readonly
+# checks RpcPool health, FeeEstimator (rpc-p75), and JitoRouter.getTipAccount
+```
+
+It is env-gated (skips cleanly when `SOLANA_RPC_URL` is unset) and only touches non-mutating endpoints — no transaction is submitted, no SOL spent. Submit/confirm paths are exercised in simulation rather than on-chain; run [examples/basic-send.ts](examples/basic-send.ts) against devnet with a funded key to drive them end-to-end. Browser wallet integration (Phantom/Solflare/Backpack) is documented in [docs/wallet-integration.md](docs/wallet-integration.md).
 
 See [docs/architecture.md](docs/architecture.md) for the system design and [docs/jito-routing.md](docs/jito-routing.md) for bundle routing details.

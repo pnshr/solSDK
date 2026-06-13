@@ -128,6 +128,22 @@ describe('TransactionSender Jito routing', () => {
     expect(sendTransaction).toHaveBeenCalledTimes(1);
   });
 
+  it('falls back to RPC on a malformed Jito success (no bundle id)', async () => {
+    const sendTransaction = vi.fn(() => Promise.resolve('sig'));
+    const jitoRouter = {
+      getTipAccount: () => Promise.resolve(TIP_ACCOUNT),
+      sendBundle: vi.fn(() =>
+        Promise.reject(new JitoBundleError('malformed sendBundle result', { malformed: true })),
+      ),
+    } as unknown as JitoRouter;
+    const sender = build({ jitoEnabled: true, jitoRouter, handlers: { sendTransaction } });
+
+    const result = await sender.send({ signer: fakeSigner, instructions: [payload()] });
+
+    expect(result.jitoUsed).toBe(false);
+    expect(sendTransaction).toHaveBeenCalledTimes(1);
+  });
+
   it('does not fall back on non-5xx Jito errors', async () => {
     const sendTransaction = vi.fn(() => Promise.resolve('sig'));
     const jitoRouter = {
@@ -261,6 +277,28 @@ describe('TransactionSender confirmation', () => {
     const result = await promise;
     expect(result.confirmed).toBe(true);
     expect(result.rebuilds).toBe(1);
+  });
+
+  it('records the confirmation lifecycle outcome on tx_submitted_total', async () => {
+    const add = vi.fn();
+    const fakeMetrics = {
+      txSubmittedTotal: { add },
+      txRetriesTotal: { add: vi.fn() },
+    } as unknown as NonNullable<TransactionSenderOptions['metrics']>;
+    const sender = build({
+      handlers: {
+        sendTransaction: () => Promise.resolve('sig'),
+        getBlockHeight: () => Promise.resolve(50n),
+        getSignatureStatuses: () => Promise.resolve({ value: [{ slot: 1n, confirmationStatus: 'confirmed', err: null }] }),
+      },
+      confirmation: { enabled: true, commitment: 'confirmed', rebroadcastIntervalMs: 0 },
+      metrics: fakeMetrics,
+    });
+
+    const promise = sender.send({ signer: fakeSigner, instructions: [payload()] });
+    await vi.advanceTimersByTimeAsync(0);
+    await promise;
+    expect(add).toHaveBeenCalledWith(1, { route: 'rpc', outcome: 'confirmed' });
   });
 
   it('surfaces BlockhashExpiredError when rebuilds are exhausted (default 0)', async () => {
