@@ -198,3 +198,40 @@ describe('TransactionSender retry backoff', () => {
     expect(sendTransaction).toHaveBeenCalledTimes(3);
   });
 });
+
+describe('TransactionSender confirmation', () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  it('blocks until confirmed and enriches the result with confirmation fields', async () => {
+    let polls = 0;
+    const sender = build({
+      handlers: {
+        sendTransaction: () => Promise.resolve('sig'),
+        getBlockHeight: () => Promise.resolve(50n),
+        getSignatureStatuses: () => {
+          polls += 1;
+          const value = polls >= 2 ? [{ slot: 808n, confirmationStatus: 'confirmed', err: null }] : [null];
+          return Promise.resolve({ value });
+        },
+      },
+      confirmation: { enabled: true, commitment: 'confirmed', pollIntervalMs: 1_000, rebroadcastIntervalMs: 0 },
+    });
+
+    const promise = sender.send({ signer: fakeSigner, instructions: [payload()] });
+    await vi.advanceTimersByTimeAsync(2_000);
+    const result = await promise;
+    expect(result.jitoUsed).toBe(false);
+    expect(result.confirmed).toBe(true);
+    expect(result.confirmationStatus).toBe('confirmed');
+    expect(result.slot).toBe(808n);
+  });
+
+  it('omits confirmation fields entirely when confirmation is not requested', async () => {
+    const sender = build({ handlers: { sendTransaction: () => Promise.resolve('sig') } });
+    const result = await sender.send({ signer: fakeSigner, instructions: [payload()] });
+    expect(result.confirmed).toBeUndefined();
+    expect(result.confirmationStatus).toBeUndefined();
+    expect(result.slot).toBeUndefined();
+  });
+});

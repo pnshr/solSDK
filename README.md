@@ -30,6 +30,12 @@ const { signature } = await sender.send({
 });
 ```
 
+### Reliability features beyond submit
+
+- **Confirmation + rebroadcast (opt-in).** Pass `confirmation: { enabled: true, commitment: 'confirmed' }` to `createTransactionSender`. `send` then resolves only once the transaction reaches the target commitment — polling signature status, rebroadcasting the same signed bytes on cadence, and rejecting deterministically with `BlockhashExpiredError` (block height passed `lastValidBlockHeight`) or `ConfirmationTimeoutError`. The result gains `confirmed`, `confirmationStatus` and `slot`.
+- **Retry-After aware.** When an endpoint replies `429` with a `Retry-After` header, the LoadBalancer de-prioritises it for exactly that long while routing to healthy peers (`parseRetryAfter` + `loadBalancer.setCooldown`).
+- **Concrete external fee source.** `HeliusFeeSource` implements `FeeSource` (Helius `getPriorityFeeEstimate`, injectable fetch, timeout); wire it as `FeeEstimator`'s `secondarySource` so priority fees survive an RPC outage.
+
 ## Configuration reference
 
 | key                       | type     | default                                     |
@@ -90,6 +96,10 @@ The `solana-resilience-diagnostics` binary (or `node dist/cli/diagnostics.js`) s
 solana-resilience-diagnostics health --config ./resilience.config.json
 
 # dump current metric values as a table
+# (the CLI runs in its own process, so it wires a local in-memory meter,
+#  performs one health cycle + one fee estimate, then prints the instruments
+#  that fired. To scrape a long-running app instead, point an OTLP/Datadog
+#  collector at it via initObservability and query that backend.)
 solana-resilience-diagnostics metrics --config ./resilience.config.json --json
 
 # resolve a transaction signature (via RPC) or a bundle id (via Jito)

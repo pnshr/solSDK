@@ -9,6 +9,7 @@ export interface MockRpcHandlers {
     ids: string[],
     config?: unknown,
   ) => Promise<{ value: Array<{ slot: bigint; confirmationStatus: string | null; err: unknown } | null> }>;
+  getBlockHeight?: () => Promise<bigint>;
 }
 
 /**
@@ -30,6 +31,7 @@ export function createMockRpc(handlers: MockRpcHandlers): Rpc<SolanaRpcApi> {
     sendTransaction: wrap('sendTransaction', handlers.sendTransaction),
     getRecentPrioritizationFees: wrap('getRecentPrioritizationFees', handlers.getRecentPrioritizationFees),
     getSignatureStatuses: wrap('getSignatureStatuses', handlers.getSignatureStatuses),
+    getBlockHeight: wrap('getBlockHeight', handlers.getBlockHeight),
   } as unknown as Rpc<SolanaRpcApi>;
 }
 

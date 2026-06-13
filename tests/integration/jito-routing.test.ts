@@ -141,6 +141,49 @@ describe('JitoRouter Block Engine contract', () => {
     await expect(router.getBundleStatuses(['bundle-uuid-123'])).resolves.toEqual([status]);
     expect(calls[0].params).toEqual([['bundle-uuid-123']]);
   });
+
+  it('getInflightBundleStatuses unwraps the result value', async () => {
+    const inflight = { bundle_id: 'bundle-uuid-123', status: 'Pending', landed_slot: null };
+    const { fetchFn, calls } = mockFetch((_method, _params, id) => ({
+      payload: { jsonrpc: '2.0', result: { value: [inflight] }, id },
+    }));
+    const router = new JitoRouter({ blockEngineUrl: BLOCK_ENGINE_URL, fetchFn });
+    await expect(router.getInflightBundleStatuses(['bundle-uuid-123'])).resolves.toEqual([inflight]);
+    expect(calls[0].rpcMethod).toBe('getInflightBundleStatuses');
+  });
+
+  it('returns [] when getBundleStatuses result has no value field', async () => {
+    const { fetchFn } = mockFetch((_method, _params, id) => ({ payload: { jsonrpc: '2.0', result: {}, id } }));
+    const router = new JitoRouter({ blockEngineUrl: BLOCK_ENGINE_URL, fetchFn });
+    await expect(router.getBundleStatuses(['x'])).resolves.toEqual([]);
+  });
+
+  it('throws JitoBundleError on a non-2xx HTTP status', async () => {
+    const { fetchFn } = mockFetch(() => ({ status: 500, payload: {} }));
+    const router = new JitoRouter({ blockEngineUrl: BLOCK_ENGINE_URL, fetchFn });
+    await expect(router.sendBundle([new Uint8Array([1])])).rejects.toThrowError(/HTTP 500/);
+  });
+
+  it('refetches tip accounts after the cache TTL expires', async () => {
+    vi.useFakeTimers();
+    try {
+      let fetches = 0;
+      const { fetchFn } = mockFetch((method, _params, id) => {
+        if (method === 'getTipAccounts') fetches += 1;
+        return { payload: { jsonrpc: '2.0', result: LIVE_TIP_ACCOUNTS, id } };
+      });
+      const router = new JitoRouter({ blockEngineUrl: BLOCK_ENGINE_URL, fetchFn, tipAccountsTtlMs: 1_000 });
+      await router.getTipAccount();
+      expect(fetches).toBe(1);
+      await router.getTipAccount();
+      expect(fetches).toBe(1); // cached
+      vi.advanceTimersByTime(1_001);
+      await router.getTipAccount();
+      expect(fetches).toBe(2); // refetched after TTL
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
 
 describe('TransactionSender ↔ JitoRouter integration', () => {

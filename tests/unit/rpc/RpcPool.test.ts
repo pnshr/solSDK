@@ -96,3 +96,41 @@ describe('RpcPool.getConnection', () => {
     await assertion;
   });
 });
+
+describe('RpcPool breaker feedback helpers', () => {
+  let pool: RpcPool;
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    ({ pool } = buildPool());
+  });
+
+  afterEach(() => {
+    pool.stop();
+    vi.useRealTimers();
+  });
+
+  it('maps a connection back to its endpoint and records success/failure', async () => {
+    const rpc = await pool.getConnection();
+    const endpoint = pool.endpointFor(rpc)!;
+    expect(ENDPOINTS).toContain(endpoint);
+
+    for (let i = 0; i < 5; i += 1) pool.recordFailure(rpc);
+    expect(pool.loadBalancer.getCircuitState(endpoint)).toBe('OPEN');
+
+    await vi.advanceTimersByTimeAsync(30_000);
+    pool.recordSuccess(rpc);
+    expect(pool.loadBalancer.getCircuitState(endpoint)).toBe('CLOSED');
+  });
+
+  it('ignores feedback for a connection not from this pool', () => {
+    const foreign = createMockRpc({ getSlot: () => Promise.resolve(1n) });
+    expect(pool.endpointFor(foreign)).toBeUndefined();
+    expect(() => pool.recordSuccess(foreign)).not.toThrow();
+    expect(() => pool.recordFailure(foreign)).not.toThrow();
+  });
+
+  it('throws for an unknown endpoint passed to rpcFor', () => {
+    expect(() => pool.rpcFor('http://nope')).toThrowError(/unknown endpoint/);
+  });
+});

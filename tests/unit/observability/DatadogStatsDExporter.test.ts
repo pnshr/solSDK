@@ -95,6 +95,31 @@ describe('DatadogStatsDExporter', () => {
     exporter.export({ resource: {}, scopeMetrics: [] } as never, callback);
     expect(callback).toHaveBeenCalledWith(expect.objectContaining({ code: 1 }));
   });
+
+  it('still reports success when a UDP send errors (datagrams are best-effort)', async () => {
+    const datagrams: string[] = [];
+    const failingSocket = {
+      datagrams,
+      send(msg: string, _port: number, _host: string, cb?: (e: Error | null) => void) {
+        datagrams.push(String(msg));
+        cb?.(new Error('ENETUNREACH'));
+      },
+      close() {},
+    };
+    const exporter = new DatadogStatsDExporter({ socket: failingSocket });
+    const reader = new PeriodicExportingMetricReader({ exporter, exportIntervalMillis: NEVER });
+    const provider = new MeterProvider({ readers: [reader] });
+    provider.getMeter('test').createCounter('errs_total').add(1);
+
+    await expect(provider.forceFlush()).resolves.toBeUndefined();
+    await provider.shutdown();
+    expect(datagrams).toContain('errs_total:1|c');
+  });
+
+  it('forceFlush resolves (UDP is fire-and-forget)', async () => {
+    const exporter = new DatadogStatsDExporter({ socket: stubSocket() });
+    await expect(exporter.forceFlush()).resolves.toBeUndefined();
+  });
 });
 
 describe('initObservability', () => {

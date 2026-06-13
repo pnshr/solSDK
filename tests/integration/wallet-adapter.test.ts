@@ -116,6 +116,25 @@ describe('createWalletAdapterSigner', () => {
     expect(dictionary[mockAccount.address]).toEqual(mySignature);
   });
 
+  it('throws when the wallet returns fewer signed transactions than requested', async () => {
+    const stingyWallet = {
+      ...mockWallet,
+      features: {
+        'solana:signTransaction': {
+          version: '1.0.0',
+          signTransaction: async () => [], // returns nothing
+        },
+      },
+    };
+    const signer = createWalletAdapterSigner(stingyWallet, mockAccount) as unknown as PartialSignerShape;
+    await expect(signer.signTransactions([builtTransaction()])).rejects.toThrowError(/fewer signed transactions/);
+  });
+
+  it('returns an empty dictionary array for an empty input batch', async () => {
+    const signer = createWalletAdapterSigner(mockWallet, mockAccount) as unknown as PartialSignerShape;
+    await expect(signer.signTransactions([])).resolves.toEqual([]);
+  });
+
   it('throws UnsupportedWalletFeatureError when the wallet lacks solana:signTransaction', () => {
     const featurelessWallet = { ...mockWallet, features: {} };
     expect(() => createWalletAdapterSigner(featurelessWallet, mockAccount)).toThrowError(

@@ -29,6 +29,8 @@ export interface LoadBalancerOptions {
   circuitBreakerResetMs?: number;
   logger?: Logger;
   metrics?: Metrics;
+  /** Test seam for the cooldown clock. Defaults to Date.now. */
+  now?: () => number;
 }
 
 interface EndpointSlot {
@@ -41,6 +43,8 @@ interface EndpointSlot {
   slotLag: number;
   /** Smooth weighted round-robin accumulator. */
   currentWeight: number;
+  /** Epoch-ms until which this endpoint is de-prioritised (e.g. Retry-After). */
+  cooldownUntil: number;
 }
 
 const MAX_WEIGHT = 100;
@@ -54,12 +58,14 @@ export class LoadBalancer {
   private readonly resetMs: number;
   private readonly logger: Logger;
   private readonly metrics: Metrics;
+  private readonly now: () => number;
 
   constructor(endpoints: readonly string[], options: LoadBalancerOptions = {}) {
     this.threshold = options.circuitBreakerThreshold ?? 5;
     this.resetMs = options.circuitBreakerResetMs ?? 30_000;
     this.logger = options.logger ?? noopLogger;
     this.metrics = options.metrics ?? getDefaultMetrics();
+    this.now = options.now ?? Date.now;
     for (const endpoint of endpoints) {
       this.slots.set(endpoint, {
         endpoint,
@@ -70,8 +76,29 @@ export class LoadBalancer {
         latencyMs: 0,
         slotLag: 0,
         currentWeight: 0,
+        cooldownUntil: 0,
       });
     }
+  }
+
+  /**
+   * De-prioritise an endpoint until `untilEpochMs` (e.g. after an HTTP 429
+   * with a `Retry-After` header). A cooled-down endpoint is skipped by
+   * {@link selectEndpoint} as long as another CLOSED endpoint is available;
+   * if every CLOSED endpoint is cooling down, the cooldown is treated as
+   * advisory and selection proceeds normally (better to try than to stall).
+   */
+  setCooldown(endpoint: string, untilEpochMs: number): void {
+    const slot = this.mustGet(endpoint);
+    if (untilEpochMs > slot.cooldownUntil) {
+      slot.cooldownUntil = untilEpochMs;
+      this.logger.info({ endpoint, untilEpochMs }, 'endpoint cooldown set');
+    }
+  }
+
+  /** Remaining cooldown in ms (0 when not cooling down). */
+  getCooldownRemainingMs(endpoint: string): number {
+    return Math.max(0, this.mustGet(endpoint).cooldownUntil - this.now());
   }
 
   /**
@@ -114,8 +141,13 @@ export class LoadBalancer {
    * Returns `undefined` when no circuit is CLOSED. Fully synchronous.
    */
   selectEndpoint(): string | undefined {
-    const candidates = [...this.slots.values()].filter((s) => s.state === 'CLOSED');
-    if (candidates.length === 0) return undefined;
+    const closed = [...this.slots.values()].filter((s) => s.state === 'CLOSED');
+    if (closed.length === 0) return undefined;
+    // Prefer endpoints not under a Retry-After cooldown; fall back to all
+    // CLOSED endpoints only if every one of them is cooling down.
+    const now = this.now();
+    const available = closed.filter((s) => s.cooldownUntil <= now);
+    const candidates = available.length > 0 ? available : closed;
     let totalWeight = 0;
     let best: EndpointSlot | undefined;
     for (const slot of candidates) {

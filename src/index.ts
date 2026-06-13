@@ -7,6 +7,8 @@ export {
   UnsupportedWalletFeatureError,
   AllRetriesExhaustedError,
   ConfigValidationError,
+  BlockhashExpiredError,
+  ConfirmationTimeoutError,
 } from './errors.js';
 
 export {
@@ -30,6 +32,7 @@ export {
   type LoadBalancerOptions,
 } from './rpc/LoadBalancer.js';
 export { HealthChecker, type HealthCheckerOptions, type EndpointSnapshot } from './rpc/HealthChecker.js';
+export { parseRetryAfter } from './rpc/retryAfter.js';
 
 export {
   createTransactionSender,
@@ -39,6 +42,13 @@ export {
   type SendResult,
   type PayloadInstruction,
 } from './transaction/TransactionSender.js';
+export {
+  confirmTransaction,
+  type Commitment,
+  type ConfirmationOptions,
+  type ConfirmationResult,
+  type ConfirmTransactionParams,
+} from './transaction/confirmation.js';
 export {
   JitoRouter,
   FALLBACK_TIP_ACCOUNTS,
@@ -56,6 +66,11 @@ export {
   type FeeSource,
   type FeeEstimatorOptions,
 } from './transaction/FeeEstimator.js';
+export {
+  HeliusFeeSource,
+  type HeliusFeeSourceOptions,
+  type HeliusPriorityLevel,
+} from './transaction/HeliusFeeSource.js';
 
 export {
   createWalletAdapterSigner,

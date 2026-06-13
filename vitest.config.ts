@@ -9,8 +9,13 @@ export default defineConfig({
       // pure re-export with no executable logic and is excluded.
       include: ['src/**/*.ts'],
       exclude: ['src/index.ts'],
+      // Raised well above the spec's "≥ 85% lines" floor and extended to
+      // branches/functions/statements so regressions in any dimension fail CI.
       thresholds: {
-        lines: 85,
+        lines: 90,
+        functions: 88,
+        statements: 90,
+        branches: 80,
       },
       reporter: ['text', 'json-summary'],
     },

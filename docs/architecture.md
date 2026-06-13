@@ -34,6 +34,20 @@
 at the `signer` arrow: it wraps a Wallet Standard wallet + account into a Kit
 `TransactionSigner` consumed by TransactionSender.
 
+When `confirmation.enabled` is set, TransactionSender does not return at submit
+time; it hands off to the confirmation loop (transaction/confirmation.ts):
+
+```
+ submit ──▶ confirmTransaction(loop):
+              ├─ getSignatureStatuses ──▶ reached target commitment? ──▶ done
+              ├─ getBlockHeight ───────▶ height > lastValidBlockHeight? ──▶ BlockhashExpiredError
+              ├─ elapsed > timeoutMs? ──▶ ConfirmationTimeoutError
+              └─ every rebroadcastIntervalMs ──▶ re-send the SAME signed bytes
+```
+
+Rebroadcast never re-signs: the wire bytes are immutable, so resending is safe
+and idempotent at the cluster.
+
 ## Module dependency graph
 
 ```

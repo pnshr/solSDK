@@ -27,6 +27,7 @@ import { AllRetriesExhaustedError, JitoBundleError } from '../errors.js';
 import { noopLogger, type Logger } from '../logger.js';
 import { Metrics, getDefaultMetrics } from '../observability/Metrics.js';
 import type { RpcPool } from '../rpc/RpcPool.js';
+import { confirmTransaction, type Commitment, type ConfirmationOptions } from './confirmation.js';
 import type { FeeEstimator } from './FeeEstimator.js';
 import type { JitoRouter } from './JitoRouter.js';
 
@@ -38,6 +39,10 @@ export interface SendResult {
   jitoUsed: boolean;
   attempts: number;
   bundleId?: string;
+  /** Present only when `confirmation.enabled`: whether the target commitment was reached. */
+  confirmed?: boolean;
+  confirmationStatus?: Commitment;
+  slot?: bigint;
 }
 
 export interface SendRequest {
@@ -65,6 +70,14 @@ export interface TransactionSenderOptions {
   metrics?: Metrics;
   /** Test seam for deterministic backoff jitter. Defaults to Math.random. */
   random?: () => number;
+  /**
+   * Opt-in confirmation tracking + rebroadcast. When `enabled`, `send` resolves
+   * only once the transaction reaches the target commitment (or rejects on
+   * blockhash expiry / timeout), and `SendResult` carries `confirmed`,
+   * `confirmationStatus` and `slot`. When absent, `send` returns at submit
+   * time (the spec's default contract).
+   */
+  confirmation?: ConfirmationOptions;
   /** Observability/test hook invoked with the built (unsigned) message. */
   onMessageBuilt?: (message: { instructions: readonly PayloadInstruction[] }) => void;
 }
@@ -89,6 +102,7 @@ export function createTransactionSender(options: TransactionSenderOptions): Tran
     tipLamports = 1000n,
     maxRetries = 5,
     retryBaseMs = 250,
+    confirmation,
     onMessageBuilt,
   } = options;
   const logger = options.logger ?? noopLogger;
@@ -146,11 +160,12 @@ export function createTransactionSender(options: TransactionSenderOptions): Tran
     }
     const signature = getBase58Decoder().decode(signatureBytes);
 
+    let baseResult: SendResult;
     if (jitoEnabled && jitoRouter) {
       try {
         const bundleId = await jitoRouter.sendBundle([wireBytes]);
         metrics.txSubmittedTotal.add(1, { route: 'jito', outcome: 'success' });
-        return { signature, jitoUsed: true, attempts: 1, bundleId };
+        baseResult = { signature, jitoUsed: true, attempts: 1, bundleId };
       } catch (error) {
         if (!isJitoFallbackError(error)) {
           metrics.txSubmittedTotal.add(1, { route: 'jito', outcome: 'error' });
@@ -161,11 +176,43 @@ export function createTransactionSender(options: TransactionSenderOptions): Tran
         // tip is simply paid to the tip account without bundle semantics.
         logger.warn({ err: (error as Error).message }, 'jito submission failed; falling back to RPC');
         metrics.txSubmittedTotal.add(1, { route: 'jito', outcome: 'fallback' });
+        baseResult = await submitViaRpc(signature, wireBase64);
       }
+    } else {
+      baseResult = await submitViaRpc(signature, wireBase64);
     }
 
-    // RPC path with exponential backoff: delay = retryBaseMs * 2^retryIndex,
-    // plus up to 50% multiplicative jitter. attempts = 1 + maxRetries.
+    if (!confirmation?.enabled) {
+      return baseResult;
+    }
+
+    // Confirmation requested: block until the transaction reaches the target
+    // commitment, rebroadcasting on cadence, or fail on blockhash expiry/timeout.
+    const confirmationResult = await confirmTransaction({
+      pool,
+      signature: baseResult.signature,
+      wireBase64,
+      lastValidBlockHeight: lifetime.lastValidBlockHeight,
+      options: confirmation,
+      logger,
+      metrics,
+    });
+    return {
+      ...baseResult,
+      confirmed: confirmationResult.confirmed,
+      confirmationStatus: confirmationResult.confirmationStatus,
+      slot: confirmationResult.slot,
+    };
+  }
+
+  // RPC path with exponential backoff: delay = retryBaseMs * 2^retryIndex,
+  // plus up to 50% multiplicative jitter. attempts = 1 + maxRetries.
+  // wireBase64 keeps Kit's branded Base64EncodedWireTransaction type so
+  // sendTransaction accepts it without a cast.
+  async function submitViaRpc(
+    signature: string,
+    wireBase64: ReturnType<typeof getBase64EncodedWireTransaction>,
+  ): Promise<SendResult> {
     let lastError: unknown;
     for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
       const rpc = await pool.getConnection();

@@ -71,3 +71,28 @@ tip instruction, so the tip is paid even on the RPC path — it simply buys no
 bundle semantics there. Treat the tip as the cost of *attempting* Jito
 inclusion. JSON-RPC level errors (e.g. an invalid bundle) are not retried via
 RPC; they indicate a real problem with the submission and are rethrown.
+
+## Operational tradeoffs
+
+- **You pay the tip on the RPC fallback path.** Because the tip is an
+  instruction inside the signed message, it executes whenever the transaction
+  lands — Jito bundle or not. On fallback the lamports go to the tip account
+  with no atomicity or MEV protection in return. If that is unacceptable for
+  your flow, set `jitoEnabled: false` (no tip is added) and accept ordinary RPC
+  delivery, or keep the tip small enough that paying it on fallback is
+  tolerable.
+- **`sendBundle` acceptance is not inclusion.** A bundle id means the Block
+  Engine *queued* the bundle, not that it landed. Confirm inclusion with
+  `getInflightBundleStatuses` (Invalid / Pending / Failed / Landed) and then
+  `getBundleStatuses`, or enable the SDK's confirmation loop
+  (`confirmation.enabled`) which tracks the transaction signature to your
+  target commitment and rebroadcasts on cadence.
+- **Bundles can silently fail to land.** If the auction does not clear, or the
+  leader is not Jito-enabled, the bundle simply never lands and its blockhash
+  eventually expires. The confirmation loop surfaces this deterministically as
+  `BlockhashExpiredError` rather than an indefinite wait, so callers can rebuild
+  with a fresh blockhash and a higher tip.
+- **Tip sizing is a moving target.** Static tips under-bid during congestion
+  and over-pay when the network is quiet. Query Jito's tip-floor stream (or a
+  fee API such as the bundled `HeliusFeeSource`) and price the tip dynamically
+  for latency-sensitive flows.

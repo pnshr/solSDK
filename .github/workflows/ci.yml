@@ -21,6 +21,7 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run build
+      - run: npm run typecheck:examples
       - run: bash scripts/check-forbidden.sh
       - run: npm test
       - run: npm run lint

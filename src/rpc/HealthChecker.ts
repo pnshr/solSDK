@@ -10,6 +10,7 @@ import type { Rpc, SolanaRpcApi } from '@solana/kit';
 import { noopLogger, type Logger } from '../logger.js';
 import { Metrics, getDefaultMetrics } from '../observability/Metrics.js';
 import type { LoadBalancer } from './LoadBalancer.js';
+import { parseRetryAfter } from './retryAfter.js';
 
 export interface HealthCheckerOptions {
   healthCheckIntervalMs?: number;
@@ -142,7 +143,13 @@ export class HealthChecker {
       const latencyMs = Date.now() - startedAt;
       const message = error instanceof Error ? error.message : String(error);
       this.metrics.recordRpcRequest(endpoint, 'getSlot', 'error', latencyMs);
-      this.logger.warn({ endpoint, err: message }, 'health check failed');
+      // If the endpoint signalled HTTP 429, honor its Retry-After so the
+      // LoadBalancer de-prioritises it for exactly that long.
+      const retryAfterMs = parseRetryAfter(error);
+      if (retryAfterMs !== undefined) {
+        this.loadBalancer.setCooldown(endpoint, Date.now() + retryAfterMs);
+      }
+      this.logger.warn({ endpoint, err: message, retryAfterMs }, 'health check failed');
       return { endpoint, latencyMs, slot: undefined, error: message };
     } finally {
       if (timeoutHandle) clearTimeout(timeoutHandle);

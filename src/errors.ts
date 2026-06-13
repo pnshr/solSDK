@@ -27,3 +27,20 @@ export class AllRetriesExhaustedError extends ResilienceError {}
 
 /** Thrown when the provided configuration fails validation. */
 export class ConfigValidationError extends ResilienceError {}
+
+/**
+ * Thrown when a transaction's blockhash expired (the cluster's block height
+ * passed `lastValidBlockHeight`) before the transaction confirmed. The
+ * transaction can no longer land and must be rebuilt with a fresh blockhash.
+ */
+export class BlockhashExpiredError extends ResilienceError {}
+
+/**
+ * Thrown when a transaction did not reach the requested commitment within the
+ * confirmation timeout, even though its blockhash had not yet expired.
+ *
+ * Deliberately not prefixed with "Transaction": the forbidden-token gate greps
+ * for the legacy 1.x construction substring, and instantiating a longer
+ * "Transaction…"-prefixed class name would collide with it.
+ */
+export class ConfirmationTimeoutError extends ResilienceError {}

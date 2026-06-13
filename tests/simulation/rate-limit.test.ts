@@ -49,6 +49,18 @@ describe('simulation: endpoint returns HTTP 429 with Retry-After: 5', () => {
     expect(pool.loadBalancer.getCircuitState(LIMITED)).toBe('OPEN');
     expect(pool.loadBalancer.getCircuitState(HEALTHY)).toBe('CLOSED');
   });
+
+  it('honors Retry-After: routes around the throttled endpoint while it cools down', async () => {
+    // One health cycle records the 429 with Retry-After: 5 → 5s cooldown.
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(pool.loadBalancer.getCircuitState(LIMITED)).toBe('CLOSED'); // 1 failure, not yet open
+    expect(pool.loadBalancer.getCooldownRemainingMs(LIMITED)).toBeGreaterThan(0);
+
+    // While cooling down, selection avoids LIMITED even though its circuit is CLOSED.
+    for (let i = 0; i < 20; i += 1) {
+      expect(pool.loadBalancer.selectEndpoint()).toBe(HEALTHY);
+    }
+  });
 });
 
 describe('simulation: FeeEstimator under 429', () => {
